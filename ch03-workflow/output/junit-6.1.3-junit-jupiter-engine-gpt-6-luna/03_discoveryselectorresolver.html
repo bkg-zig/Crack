@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DiscoverySelectorResolver — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 3: DiscoverySelectorResolver</h1>
+<p>If you ask an IDE to run just one method, how does Jupiter find that method—and make sure its containing class is part of the run? The request may name a class, a method, or a unique ID, but execution needs a tree of test descriptors. Jupiter’s discovery process is like a library search guide: it interprets the request, finds the matching books, and organizes them on the shelves before anyone starts reading.</p>
+<h2>From request to resolver</h2>
+<p>The <a href="01_jupitertestengine.html">JupiterTestEngine</a> creates a root descriptor and calls <code>DiscoverySelectorResolver.resolveSelectors(...)</code> during discovery. The resolver uses the platform’s <code>EngineDiscoveryRequestResolver</code> to connect selectors to matching Jupiter descriptors.</p>
+<p>Its setup registers class-container handling, class and method resolvers, and a final visitor:</p>
+<pre><code class="language-java">EngineDiscoveryRequestResolver.&lt;JupiterEngineDescriptor&gt;builder()
+    .addClassContainerSelectorResolverWithContext(...)
+    .addSelectorResolver(ctx -&gt; new ClassSelectorResolver(...))
+    .addSelectorResolver(ctx -&gt; new MethodSelectorResolver(...))
+    .addTestDescriptorVisitor(ctx -&gt; ...)
+    .build();
+</code></pre>
+<p>Think of this as a library desk with several specialists: one recognizes class-level requests, another handles methods, and a final pass organizes and checks the books they found.</p>
+<p>The engine’s call is short:</p>
+<pre><code class="language-java">DiscoverySelectorResolver.resolveSelectors(
+    discoveryRequest, engineDescriptor, issueReporter);
+</code></pre>
+<p>The request supplies selectors and other discovery information. The root descriptor is the starting shelf, and the issue reporter is the route for discovery warnings and other issues. The resolver adds matching descriptors beneath that root; it does not execute tests. The resulting tree is the subject of <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>.</p>
+<h2>Delegating class and method searches</h2>
+<p>A selector is a description of what the caller wants to find. For example, a platform request can select a Java class, a method, a nested class, an iteration, or a unique ID. Rather than handle every form in one large search routine, the resolver delegates matching to specialized resolvers.</p>
+<p><code>ClassSelectorResolver</code> handles class-oriented requests. It checks whether a class looks like a valid test class, and it can find nested test classes or follow class-related segments in a unique ID. Standalone classes are subject to the class-name filter; nested test classes are handled through their enclosing class structure. It can also offer expansion selectors for methods and nested classes, like a librarian opening a book’s table of contents to find relevant chapters.</p>
+<p><code>MethodSelectorResolver</code> handles method-oriented requests, including nested methods and unique IDs that lead to a method. It checks candidate methods against the supported method categories: ordinary tests, test factories, and test templates. If one method matches multiple competing categories, it reports a warning—for example, when a method has annotations that could make it both an ordinary test and a factory.</p>
+<p>A method request can also target a particular iteration. In that case, the resolver passes the requested iteration indices along so that discovery can focus on those invocations. It is like asking the librarian not just for a book, but for a particular volume in a numbered series.</p>
+<h2>Matches can include more than one descriptor</h2>
+<p>A class selector usually needs a class descriptor as well as relevant descendants. The resolver framework supports this by allowing a match to provide expansion selectors: follow-up searches that can discover the class’s methods and nested classes.</p>
+<p>A direct method selection, by contrast, can lead straight to a method descriptor. Unique IDs act like shelf coordinates: their segments guide the resolvers through parent classes and down to a method or invocation. For dynamically generated descendants, descriptors can also retain filters so that a request for one ID or iteration does not accidentally include every generated child.</p>
+<p>This distinction helps the search stay focused. A class request opens the right part of the library; a method or unique-ID request can point more precisely to a particular item.</p>
+<h2>Ordering and validation after matching</h2>
+<p>Finding descriptors is not the last step. The resolver registers a visitor that applies class ordering and method ordering, then validates descriptors that implement <code>Validatable</code>.</p>
+<p>The ordering visitors consult <a href="02_jupiterconfiguration.html">JupiterConfiguration</a> for configured orderers. The configuration supplies the preferred sorting rules; the visitors apply them to the discovered tree, like arranging found books according to the library’s cataloging policy.</p>
+<p>Validation can report discovery issues for problems noticed while descriptors were created. For example, class- and method-based descriptors validate items such as tags and display-name declarations. These checks do not run the test; they help identify issues while the tree is being prepared.</p>
+<p>The overall path looks like this:</p>
+<pre class="mermaid">sequenceDiagram
+    participant Launcher
+    participant Engine
+    participant Resolver
+    participant Matchers
+    participant Visitors
+    Launcher->>Engine: Send selectors and discovery settings
+    Engine->>Resolver: Resolve request against root descriptor
+    Resolver->>Matchers: Match classes methods and unique IDs
+    Matchers-->>Resolver: Add matching descriptors
+    Resolver->>Visitors: Order and validate discovered descriptors
+    Resolver-->>Engine: Return the discovered test tree
+</pre>
+<p>The resolver is the search guide, not the whole library system: the engine starts the search, specialized matchers find the requested material, and visitors organize and check the results. Once the tree is ready, the engine can hand it to the platform’s execution machinery, as described in <a href="01_jupitertestengine.html">JupiterTestEngine</a>.</p>
+<p>Now that discovery has found and organized the right descriptors, the next question is what those descriptors contain and how they participate in execution. That is the focus of <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="02_jupiterconfiguration.html">&larr; JupiterConfiguration</a></span>
+    <span><a href="04_jupitertestdescriptor.html">JupiterTestDescriptor &rarr;</a></span>
+  </nav>
+</body>
+</html>

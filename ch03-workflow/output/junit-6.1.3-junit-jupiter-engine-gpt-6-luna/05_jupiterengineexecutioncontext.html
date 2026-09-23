@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JupiterEngineExecutionContext — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 5: JupiterEngineExecutionContext</h1>
+<p>When a test class begins running, where does Jupiter get the configuration, extensions, test instance, and failure tracker it needs? And when execution moves from the class to one of its methods, how does that method get its own state without losing the tools supplied by the engine?</p>
+<p>Jupiter passes that state in a <code>JupiterEngineExecutionContext</code>. Think of it as a workbench moving down the test tree: each stage inherits the shared tools and adds the equipment it needs for its own work. The context is an internal execution object; it is distinct from the public <code>ExtensionContext</code> that extensions use to inspect a test and access its stores.</p>
+<h2>The engine sets up the shared tools</h2>
+<p>As described in <a href="01_jupitertestengine.html">JupiterTestEngine</a>, the engine creates an execution context when it starts a run. It seeds the context with three pieces of run-wide state:</p>
+<pre><code class="language-java">new JupiterEngineExecutionContext(
+    request.getEngineExecutionListener(),
+    getJupiterConfiguration(request),
+    new LauncherStoreFacade(request.getStore()));
+</code></pre>
+<p>The execution listener lets Jupiter report events to the platform. The configuration carries the run’s settings, covered in <a href="02_jupiterconfiguration.html">JupiterConfiguration</a>. The launcher store facade provides access to stores associated with the platform’s request and session.</p>
+<p>At this point, the workbench has shared tools, but it does not yet have an extension registry or extension context. The engine-root descriptor prepares those in its <code>prepare</code> method:</p>
+<pre><code class="language-java">MutableExtensionRegistry registry =
+    MutableExtensionRegistry.createRegistryWithDefaultExtensions(context.getConfiguration());
+ExtensionContext extensionContext = new JupiterEngineExtensionContext(
+    executionListener, this, context.getConfiguration(), registry,
+    context.getLauncherStoreFacade());
+</code></pre>
+<p>It then adds them to a derived context:</p>
+<pre><code class="language-java">return context.extend()
+    .withExtensionRegistry(registry)
+    .withExtensionContext(extensionContext)
+    .build();
+</code></pre>
+<p>That root extension context is the starting point for the hierarchy of extension contexts. The details of those contexts are covered in <a href="07_extensioncontext.html">ExtensionContext</a>; how the registry is populated and inherited is the subject of <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>.</p>
+<h2>Child nodes add scoped state</h2>
+<p>A descriptor’s <code>prepare</code> method can add state for its own scope. This is how the descriptor tree described in <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a> becomes a sequence of increasingly specific workbenches.</p>
+<p>For example, a class descriptor creates a registry that inherits from its parent registry, then prepares a class-level extension context and a test-instance provider. It returns a context with those class-specific tools:</p>
+<pre><code class="language-java">return context.extend()
+    .withTestInstancesProvider(testInstancesProvider)
+    .withExtensionRegistry(registry)
+    .withExtensionContext(extensionContext)
+    .withThrowableCollector(throwableCollector)
+    .build();
+</code></pre>
+<p>A test-method descriptor follows the same pattern: it derives a method-level registry and extension context, creates a throwable collector for the method’s work, and returns a context containing them. The method can then use the inherited test-instance provider to obtain the right test instance.</p>
+<p>The builder is what makes this layering possible. Calling <code>extend()</code> starts with the current context’s state; the first <code>with...</code> call creates a shallow copy of that state, and <code>build()</code> wraps the resulting state in a new context. Fields not replaced by the builder remain inherited. This is not a deep copy of the objects stored in the context: for example, an inherited configuration remains the same configuration object. A child can replace the registry or extension context while keeping the shared listener and launcher store facade.</p>
+<p>That distinction is useful: a child gets its own set of references, but it does not automatically duplicate every tool those references point to.</p>
+<h2>What the context carries</h2>
+<p>The context’s accessors give descriptors a consistent way to reach the tools prepared for their scope:</p>
+<ul>
+<li><strong>Configuration and execution listener:</strong> shared from the engine’s initial context.</li>
+<li><strong>Launcher store facade:</strong> shared access to launcher-level stores.</li>
+<li><strong>Extension registry and extension context:</strong> prepared at the engine root, then specialized as execution descends.</li>
+<li><strong>Test-instance provider:</strong> prepared at class scope so method-level work can obtain the appropriate instance.</li>
+<li><strong>Throwable collector:</strong> prepared by nodes that need to gather failures from their lifecycle work.</li>
+</ul>
+<p>Some of these values are not available until a descriptor has prepared them. For example, the initial context has no extension registry yet. Calling an accessor before its value has been installed is an invalid step in the lifecycle.</p>
+<p>The throwable collector acts like a designated tray for failures. Code can execute callbacks or methods through the collector, allowing Jupiter to keep track of exceptions and report them at the right point in node execution. Descriptors can also assert that the collector is empty before continuing. This helps lifecycle cleanup and failure handling proceed in an organized way instead of letting every exception immediately derail the whole run.</p>
+<h2>Lifecycle flags track class setup</h2>
+<p>The context also tracks whether Jupiter attempted to run <code>BeforeAllCallback</code> extensions and <code>@BeforeAll</code> methods. A class descriptor sets these flags as it moves through its “before” lifecycle; later, its “after” lifecycle checks them to decide which cleanup actions to attempt.</p>
+<p>These flags are deliberately separate from the cloned state used by the builder. They belong to the particular context wrapper and are not inherited by creating a child context. That keeps class-level lifecycle bookkeeping from accidentally becoming method-level bookkeeping.</p>
+<h2>Closing a context closes its extension scope</h2>
+<p>When a node finishes, its cleanup can call <code>context.close()</code>. That closes the <code>ExtensionContext</code> currently held by that execution context, if it is closeable. Jupiter’s extension contexts manage hierarchical stores, so closing a context also gives its scope a chance to release stored resources. A failure while closing is wrapped in a <code>JUnitException</code>.</p>
+<p>It matters that each descriptor prepares a new extension context for its own scope. As the base descriptor’s contract notes, using the parent extension context directly could let a child’s cleanup close a context that belongs to its parent. Creating a scoped context is like giving each workbench its own drawer: finishing a child’s task should not empty the parent’s drawers.</p>
+<h2>Following the workbench down the tree</h2>
+<p>Here is the basic flow from the engine’s shared setup to node-specific state:</p>
+<pre class="mermaid">sequenceDiagram
+    participant Request
+    participant Engine
+    participant Executor
+    participant Node
+    participant Context
+    Request->>Engine: Provide the execution request
+    Engine->>Context: Seed shared run tools
+    Executor->>Node: Prepare the next node
+    Node->>Context: Add state for this scope
+    Executor->>Node: Run the node lifecycle
+    Node->>Context: Collect lifecycle failures
+    Context-->>Executor: Supply state and recorded outcome
+</pre>
+<p>The context does not discover tests or decide which node runs next. The engine creates it, descriptors extend it during preparation, and the hierarchical executor moves through the descriptor tree. In that role, it is the workbench passed between stages: shared tools stay available, while each scope gets the state it needs.</p>
+<p>Now that you know how Jupiter carries execution state from parent to child, the next question is how the extension registries inside those contexts are built and inherited. That is the focus of <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="04_jupitertestdescriptor.html">&larr; JupiterTestDescriptor</a></span>
+    <span><a href="06_mutableextensionregistry.html">MutableExtensionRegistry &rarr;</a></span>
+  </nav>
+</body>
+</html>
