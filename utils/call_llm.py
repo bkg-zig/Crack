@@ -2,16 +2,18 @@
 
 Picks the provider based on which env var is set:
   ANTHROPIC_API_KEY  -> Claude (claude-sonnet-4-6)
-  OPENAI_API_KEY     -> OpenAI (gpt-4o)
+  OPENAI_API_KEY     -> OpenAI (gpt-5.1)
   GEMINI_API_KEY     -> Gemini (gemini-2.5-flash)
 
 Override the auto pick with LLM_PROVIDER=anthropic|openai|gemini.
 Override the model with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL.
+Opt in to AWS Bedrock or GitHub Copilot with LLM_PROVIDER=bedrock|copilot.
 
 Caching:
-  Responses are cached on disk under utils/.cache/ keyed by sha256 of
+  Anthropic, OpenAI and Gemini responses are cached under utils/.cache/ by
   (provider + model + prompt). The cache survives across runs so iterating on
   downstream code (UI, post processing, README copy) costs nothing.
+  Bedrock and Copilot never use this disk cache.
 
   Disable with LLM_CACHE=0.
   Clear with: rm -rf utils/.cache
@@ -37,7 +39,8 @@ def _pick():
     if os.environ.get("GEMINI_API_KEY"):
         return "gemini"
     raise RuntimeError(
-        "No LLM key set. Export ANTHROPIC_API_KEY or OPENAI_API_KEY or GEMINI_API_KEY."
+        "No LLM key set. Export ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY, "
+        "or explicitly select LLM_PROVIDER=bedrock or copilot."
     )
 
 
@@ -82,6 +85,13 @@ def _cache_put(provider, model, prompt, response):
 
 def call_llm(prompt: str) -> str:
     provider = _pick()
+    if provider == "bedrock":
+        from .llm_providers import call_bedrock
+        return call_bedrock(prompt)
+    if provider == "copilot":
+        from .llm_providers import call_copilot
+        return call_copilot(prompt)
+
     model = _model_for(provider)
 
     cached = _cache_get(provider, model, prompt)
