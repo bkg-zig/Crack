@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TemplateExecutor — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 9: TemplateExecutor</h1>
+<p>Suppose one test method should run once for every recipe variation: plain dough, seeded dough, and gluten-free dough. How does Jupiter turn that one method into three separately reported tests?</p>
+<p>The short answer is that providers supply invocation contexts, and <code>TemplateExecutor</code> turns those contexts into test descriptors and submits them for execution. Think of it as a recipe multiplier: providers bring the variations, and the executor prepares each one as a separate serving.</p>
+<h2>A template starts as a container</h2>
+<p>A test template method is discovered as a container, not as an individual test. As described in <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>, containers can have child descriptors. In this case, the children are generated while the template runs, rather than all being known during discovery.</p>
+<p><code>TestTemplateTestDescriptor</code> is the container for a method annotated with <code>@TestTemplate</code>. During preparation, it builds a method-scoped extension registry and a template extension context. The registry inherits available extensions and adds those registered for the template method; see <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>. The extension context supplies information about the template’s place in the run, as explained in <a href="07_extensioncontext.html">ExtensionContext</a>.</p>
+<p>When the template container executes, it delegates the work:</p>
+<pre><code class="language-java">new TestTemplateExecutor().execute(context, dynamicTestExecutor);
+</code></pre>
+<p>The <code>dynamicTestExecutor</code> is the route for submitting children created during execution. The template descriptor is using the platform’s execution machinery to add work to the run, not directly calling the test method itself. That separation is part of the descriptor lifecycle described in <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>.</p>
+<h2>Find providers that support this template</h2>
+<p>A provider is an extension that knows how to supply contexts for a template. For method templates, Jupiter uses <code>TestTemplateInvocationContextProvider</code>. The executor first asks the current extension registry for providers of the relevant type, then keeps only those that say they support this template.</p>
+<pre><code class="language-java">List&lt;P&gt; providers = extensionRegistry.stream(providerType)
+        .filter(provider -&gt; supports(provider, extensionContext))
+        .toList();
+return Preconditions.notEmpty(providers, this::getNoRegisteredProviderErrorMessage);
+</code></pre>
+<p>The registry is like a catalog of extensions available in this scope. <code>TemplateExecutor</code> chooses which entries are relevant by calling <code>supports</code>; the registry itself does not decide which provider should handle the template.</p>
+<p>If no provider supports the template, execution fails with a template-specific error. For a method template, the message explains that at least one supporting <code>TestTemplateInvocationContextProvider</code> must be registered. A provider being present is not enough: it must also support the current template.</p>
+<p><code>TestTemplateTestDescriptor</code> supplies these provider-specific details to its <code>TemplateExecutor</code> subclass:</p>
+<ul>
+<li>It checks support with <code>supportsTestTemplate</code>.</li>
+<li>It asks for contexts with <code>provideTestTemplateInvocationContexts</code>.</li>
+<li>It checks whether an empty result is allowed with <code>mayReturnZeroTestTemplateInvocationContexts</code>.</li>
+</ul>
+<p>That subclass is the adapter between the general-purpose executor and the method-template provider API.</p>
+<h2>Turn contexts into invocation descriptors</h2>
+<p>Once a provider is selected, the executor asks it for a stream of invocation contexts. Each context represents one variation supplied by that provider. The executor maintains one counter across all supporting providers, so the invocation numbers continue rather than restarting for each provider.</p>
+<pre><code class="language-java">Stream&lt;? extends C&gt; stream = provideContexts(provider, extensionContext);
+stream.forEach(invocationContext -&gt; createInvocationTestDescriptor(
+        invocationContext, invocationIndex.incrementAndGet())
+        .ifPresent(testDescriptor -&gt; execute(dynamicTestExecutor, testDescriptor)));
+</code></pre>
+<p>For each context, the executor creates a unique ID and asks the template-specific subclass to create the matching invocation descriptor. In a method template, those IDs use the <code>test-template-invocation</code> segment and values such as <code>#1</code> and <code>#2</code>.</p>
+<p>The descriptor carries the invocation context forward to the work that will run that variation. It is more than a counter or display label: it gives Jupiter a distinct node in the test tree for the invocation. The invocation descriptor then participates in execution like other test descriptors.</p>
+<p>Before submitting a descriptor, the executor checks a dynamic descendant filter:</p>
+<pre><code class="language-java">if (dynamicDescendantFilter.test(invocationUniqueId, index - 1)) {
+    return Optional.of(createInvocationTestDescriptor(
+            invocationUniqueId, invocationContext, index));
+}
+</code></pre>
+<p>This lets a run include only selected invocations—for example, when a request targets a particular iteration. The index passed to the filter is zero-based, even though the descriptor number is one-based. This connects to the iteration selectors handled during discovery by <a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a>.</p>
+<p>Filtering does not make the provider renumber its contexts. The counter advances as contexts are received, so an included invocation retains its position in the provider’s sequence.</p>
+<h2>Empty results and stream cleanup</h2>
+<p>A provider can sometimes produce no contexts. The executor checks each provider separately: if it produced none, Jupiter asks whether that provider allows zero contexts. If not, execution fails with an error explaining that the provider returned no invocation contexts and may need to override its zero-context policy.</p>
+<p>This check is about what the provider supplied, not how many descriptors survived filtering. A provider that produced contexts has supplied work even if a filter excludes those invocations.</p>
+<p>Providers return streams, which may need cleanup after consumption. The executor closes each stream after processing it. If processing fails, it attempts to close the stream before propagating the original failure; it avoids letting a <code>TemplateInvocationValidationException</code> from that close operation mask that failure.</p>
+<p>The executor’s responsibilities are focused: it finds supporting providers, consumes their contexts, creates descriptors, applies descendant filtering, and submits the resulting work. The actual invocation lifecycle and executable calls belong elsewhere. For example, method calls and parameter resolution are centralized in <a href="08_interceptingexecutableinvoker.html">InterceptingExecutableInvoker</a>, while the internal state passed among descriptors is carried by <a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext</a>.</p>
+<h2>Following one template</h2>
+<pre class="mermaid">sequenceDiagram
+    participant Template as Template
+    participant Registry as Registry
+    participant Provider as Provider
+    participant Invocation as Invocation
+    participant Executor as Executor
+    Template->>Registry: Find providers registered for this template
+    Registry-->>Template: Return providers in the current scope
+    Template->>Provider: Check whether the provider supports the template
+    Template->>Provider: Request invocation contexts
+    Provider-->>Template: Supply a stream of variations
+    Template->>Invocation: Create a descriptor for each allowed variation
+    Template->>Executor: Submit each invocation descriptor
+    Executor->>Invocation: Run the invocation lifecycle
+</pre>
+<p>The recipe multiplier is the key idea: one template can yield several invocation descriptors, each with its own identity and context. Providers supply the variations; <code>TemplateExecutor</code> turns them into work the hierarchical executor can run and report.</p>
+<p>That completes this nine-chapter tour of Jupiter’s engine internals. A natural next step is to write a <code>TestTemplateInvocationContextProvider</code> of your own and follow its contexts all the way to the individual test results.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="08_interceptingexecutableinvoker.html">&larr; InterceptingExecutableInvoker</a></span>
+    <span>&nbsp;</span>
+  </nav>
+</body>
+</html>

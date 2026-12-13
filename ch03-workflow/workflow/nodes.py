@@ -16,6 +16,7 @@ Notes on reliability:
 """
 import os, re, sys, yaml
 from pocketflow import Node, BatchNode
+from icecream import ic
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 from utils import call_llm, list_files, safe_read  # noqa: E402
@@ -75,6 +76,7 @@ class SmartCrawl(Node):
 
     def exec(self, inputs):
         prompt, files, root = inputs
+        ic(f"Prompt:\n{prompt}\n\n")
         result = parse_yaml(call_llm(prompt))
         indices = result["selected"]
         assert all(0 <= i < len(files) for i in indices), \
@@ -91,8 +93,11 @@ class SmartCrawl(Node):
                 continue
             parts.append(f"{'=' * 60}\nFile: {os.path.relpath(p, root)}\n{'=' * 60}\n{text}")
         shared["codebase"] = "\n\n".join(parts)
+        ic(f"codebase:\n {shared['codebase']}\n\n")
         shared["selected_files"] = [os.path.relpath(p, root) for p in selected]
+        ic(f"selected_files:\n {shared['selected_files']}\n\n")
         shared["selection_reasoning"] = reasoning
+        ic(f"selection_reasoning:\n {shared['selection_reasoning']}\n\n")
         print(f"  Selected {len(selected)} files ({len(shared['codebase']):,} chars)")
 
 

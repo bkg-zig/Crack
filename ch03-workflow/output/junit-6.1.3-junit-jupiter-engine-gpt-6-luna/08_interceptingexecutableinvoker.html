@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>InterceptingExecutableInvoker — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 8: InterceptingExecutableInvoker</h1>
+<p>When Jupiter is ready to call a test method, where do its arguments come from—and how can an extension wrap that call without every test descriptor implementing its own interception logic?</p>
+<p>Jupiter handles both questions in one place: <code>InterceptingExecutableInvoker</code>. Picture a stage manager who gathers the props for a scene, then gives approved observers a chance to wrap the performance. Here, the “props” are resolved method or constructor arguments, and the observers are registered invocation interceptors.</p>
+<p>The invoker is an internal engine utility. It is distinct from the public <code>ExecutableInvoker</code> that an extension can obtain from its <a href="07_extensioncontext.html">ExtensionContext</a>. Both relate to invoking executables, but this chapter focuses on the engine’s central mechanism.</p>
+<h2>First, gather the arguments</h2>
+<p>A Java method or constructor is an <code>Executable</code>. Before Jupiter can call one, it needs values for its parameters. The invoker delegates that work to <code>ParameterResolutionUtils</code>, which checks the available <code>ParameterResolver</code> extensions from the current <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>.</p>
+<p>For each parameter, Jupiter asks registered resolvers whether they support it. The parameter gets a value only when exactly one resolver supports it. No matching resolver, or multiple competing resolvers, results in a <code>ParameterResolutionException</code>. Jupiter also checks that the resolved value can be assigned to the parameter type; for example, a resolver cannot supply <code>null</code> for a primitive parameter.</p>
+<p>A resolver receives a <code>ParameterContext</code> describing the parameter and an <code>ExtensionContext</code> for the current scope. That context tells it where in the test run the resolution is happening, as described in <a href="07_extensioncontext.html">ExtensionContext</a>.</p>
+<p>Constructors for non-static inner classes have one extra prop: the enclosing class instance. Jupiter places that outer instance in the first constructor argument position, then resolves the remaining parameters through resolvers. For a top-level class or a static nested class, there is no outer instance to supply.</p>
+<h2>Then, let interceptors wrap the call</h2>
+<p>Once the arguments are ready, the invoker creates an invocation object and passes it through an <code>InvocationInterceptorChain</code>. Each interceptor can wrap the invocation, much like an observer stepping into the scene around the main performance. The chain then reaches the reflective call unless an interceptor changes how the invocation proceeds.</p>
+<p>The invoker does not decide which interceptor callback applies. The caller supplies that choice as a <code>ReflectiveInterceptorCall</code>. For example, a test method uses <code>interceptTestMethod</code>, while a test-class constructor uses <code>interceptTestClassConstructor</code>. This lets one invocation mechanism serve several kinds of calls.</p>
+<p>Here is the shape of a method invocation:</p>
+<pre><code class="language-java">Object[] arguments = resolveParameters(
+    method, optionalTarget, extensionContext, extensionRegistry);
+MethodInvocation&lt;T&gt; invocation =
+    new MethodInvocation&lt;&gt;(method, optionalTarget, arguments);
+return invoke(invocation, invocation, extensionContext,
+    extensionRegistry, interceptorCall);
+</code></pre>
+<p>The same <code>MethodInvocation</code> represents both the invocation that can be proceeded with and the reflective context describing the method and its arguments. The final call sends it through the interceptor chain using the callback selected by the caller.</p>
+<p>Constructors follow a similar route, but their invocation context is a <code>ConstructorInvocation</code>. In both cases, parameter resolution happens before the interceptor chain wraps the call.</p>
+<h2>One mechanism, many callers</h2>
+<p>Test descriptors call the invoker at the appropriate moment in their lifecycle. For example, a regular test method descriptor invokes the test method with <code>InvocationInterceptor::interceptTestMethod</code>. The class descriptor uses it for the test-class constructor and lifecycle methods such as <code>@BeforeAll</code>. A test-factory descriptor uses it to call a factory method and capture its return value.</p>
+<p>A void method gets a small adapter: it uses the same method invocation path but represents the result as <code>null</code>. That way, void lifecycle methods and value-returning factory methods can share the central machinery without making every caller handle reflection, parameter resolution, and interception separately.</p>
+<p>The invoker is not responsible for the whole test lifecycle. Descriptors decide <em>when</em> to call a method, which interceptor callback to use, and how to handle failures afterward. For instance, the regular test descriptor runs its before-each work before invoking the test and handles test execution exceptions around that call. See <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a> for the broader descriptor lifecycle.</p>
+<h2>Constructors get the same treatment</h2>
+<p>Test instances must exist before many test methods can run. When Jupiter creates one using a constructor, the class descriptor calls the invoker with the constructor, any required outer instance, the extension context supplier, and the class’s registry:</p>
+<pre><code class="language-java">return executableInvoker.invoke(constructor, outerInstance,
+    extensionContext, registry,
+    InvocationInterceptor::interceptTestClassConstructor);
+</code></pre>
+<p>This gives constructor parameters access to registered resolvers and allows invocation interceptors to wrap construction. Jupiter can therefore apply a consistent pattern to creating the performer as well as calling the performer’s methods.</p>
+<p>For constructors, the context is supplied through an <code>ExtensionContextSupplier</code>, rather than as one fixed context. That lets Jupiter provide the appropriate extension context for the extension involved in the operation. Method calls can use a direct <code>ExtensionContext</code> when the current scope already provides the context they need.</p>
+<h2>The public extension-facing route</h2>
+<p>An extension may sometimes need to invoke an executable itself. The public <code>ExtensionContext</code> provides an <code>ExecutableInvoker</code> for that purpose. Jupiter creates that public-facing invoker alongside the context, using the context’s extension registry. It is a supported entry point for extensions; the engine’s <code>InterceptingExecutableInvoker</code> is the lower-level mechanism used to centralize executable invocation inside Jupiter.</p>
+<p>That distinction keeps the backstage machinery backstage. Extensions use the API exposed by their context, while descriptors and engine components coordinate the internal invocation path.</p>
+<h2>Following one call</h2>
+<p>Here is the simplified route from a descriptor to a reflective method or constructor call:</p>
+<pre class="mermaid">sequenceDiagram
+    participant Caller
+    participant Invoker
+    participant Extensions
+    participant Chain
+    participant Target
+    Caller->>Invoker: Supply executable and invocation details
+    Invoker->>Extensions: Find resolvers for each parameter
+    Extensions-->>Invoker: Provide resolved argument values
+    Invoker->>Chain: Pass invocation through interceptors
+    Chain->>Target: Proceed with the reflective call
+    Target-->>Chain: Return result or failure
+    Chain-->>Caller: Deliver invocation outcome
+</pre>
+<p>The invoker acts like the stage manager: it gathers arguments, arranges the interceptor handoff, and centralizes the actual invocation path. The descriptors still choose the scene and its timing, while the registry supplies the extensions available for that scope.</p>
+<p>Now that you’ve seen how Jupiter resolves arguments and wraps executable calls, the next question is how it creates and runs the individual invocations of a test template. That is the job of <a href="09_templateexecutor.html">TemplateExecutor</a>.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="07_extensioncontext.html">&larr; ExtensionContext</a></span>
+    <span><a href="09_templateexecutor.html">TemplateExecutor &rarr;</a></span>
+  </nav>
+</body>
+</html>

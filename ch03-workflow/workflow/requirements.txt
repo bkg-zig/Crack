@@ -3,3 +3,4 @@
 # (provides pocketflow, pyyaml, and your LLM provider SDK.)
 #
 # This chapter adds no extra deps.
+icecream>=2.2.0

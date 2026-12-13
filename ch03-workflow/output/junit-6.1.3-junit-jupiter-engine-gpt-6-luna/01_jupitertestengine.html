@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JupiterTestEngine — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 1: JupiterTestEngine</h1>
+<p>When you press <strong>Run</strong> in an IDE, how does the JUnit Platform know which tests understand Jupiter annotations, how to find them, and how to run them? The platform may have several test engines available, so something needs to receive the request and organize the right work.</p>
+<p>That coordinator is <code>JupiterTestEngine</code>. Think of it as a theater manager: the platform brings a request for a show, and the manager finds the script, gathers the crew, and arranges the performance. The engine connects Jupiter tests to the JUnit Platform by coordinating discovery, configuration, and execution.</p>
+<h2>How the platform finds the engine</h2>
+<p>The engine is registered as a service provider. In the module declaration, Jupiter tells the platform which class provides the <code>TestEngine</code> service:</p>
+<pre><code class="language-java">provides org.junit.platform.engine.TestEngine
+        with org.junit.jupiter.engine.JupiterTestEngine;
+</code></pre>
+<p>This is like putting the theater manager’s name in the venue directory. The platform can locate the engine without knowing its implementation details in advance.</p>
+<p>The engine also supplies identifying information. Its ID is <code>junit-jupiter</code>, and it reports <code>org.junit.jupiter</code> as its group ID and <code>junit-jupiter-engine</code> as its artifact ID. The ID is especially useful when a platform request should target a particular engine.</p>
+<h2>Discovery: turning a request into a test tree</h2>
+<p>Before a performance, the theater manager needs to know which show was requested and which performers belong in it. Likewise, the platform gives the engine an <code>EngineDiscoveryRequest</code>: a bundle of selectors, filters, and configuration parameters describing what to look for.</p>
+<p>The engine begins discovery by preparing an issue reporter and configuration:</p>
+<pre><code class="language-java">DiscoveryIssueReporter issueReporter = DiscoveryIssueReporter.deduplicating(
+    DiscoveryIssueReporter.forwarding(discoveryRequest.getDiscoveryListener(), uniqueId));
+JupiterConfiguration configuration = new CachingJupiterConfiguration(
+    new DefaultJupiterConfiguration(discoveryRequest.getConfigurationParameters(),
+        discoveryRequest.getOutputDirectoryCreator(), issueReporter));
+</code></pre>
+<p>The reporter forwards discovery issues to the platform while avoiding duplicate reports. The configuration gathers the settings the engine needs and caches values as they are read. You can explore its responsibilities in <a href="02_jupiterconfiguration.html">JupiterConfiguration</a>.</p>
+<p>Next, the engine creates a root descriptor and asks the selector resolver to fill in the tree:</p>
+<pre><code class="language-java">JupiterEngineDescriptor engineDescriptor =
+    new JupiterEngineDescriptor(uniqueId, configuration);
+DiscoverySelectorResolver.resolveSelectors(
+    discoveryRequest, engineDescriptor, issueReporter);
+return engineDescriptor;
+</code></pre>
+<p>A descriptor is a platform-readable description of a test or container—not the test’s execution itself. The root descriptor represents the Jupiter engine; child descriptors represent things such as test classes and methods. The resolver matches the request’s selectors to those descriptors. It’s like the manager reading a booking and marking which rooms and performers are part of the show. The discovery process is covered in <a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a>, and the descriptor tree in <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>.</p>
+<h2>Execution: choosing how the show runs</h2>
+<p>Once discovery is complete, the platform sends an execution request. The engine gets the configuration from the root descriptor created during discovery. It then chooses an executor service.</p>
+<pre><code class="language-java">if (configuration.isParallelExecutionEnabled()) {
+    return ParallelHierarchicalTestExecutorServiceFactory.create(
+        new PrefixedConfigurationParameters(
+            request.getConfigurationParameters(), Constants.PARALLEL_CONFIG_PREFIX));
+}
+return super.createExecutorService(request);
+</code></pre>
+<p>If parallel execution is enabled, the engine creates a parallel hierarchical executor and passes it the parallel-related configuration. Otherwise, it uses the hierarchical engine’s default executor. Think of this as deciding whether the theater runs one scene at a time or has multiple stages performing at once. The setting defaults to sequential execution; configuration details belong in <a href="02_jupiterconfiguration.html">JupiterConfiguration</a>.</p>
+<p>The executor works through the descriptor tree using the platform’s hierarchical execution machinery. That machinery coordinates containers and tests, while Jupiter’s descriptors supply the behavior for their particular nodes. The engine itself is the manager, not the performer: it sets up the run and selects the execution machinery rather than directly invoking every test method.</p>
+<h2>The execution context: a shared production kit</h2>
+<p>The engine also creates a <code>JupiterEngineExecutionContext</code> for the run:</p>
+<pre><code class="language-java">return new JupiterEngineExecutionContext(
+    request.getEngineExecutionListener(),
+    getJupiterConfiguration(request),
+    new LauncherStoreFacade(request.getStore()));
+</code></pre>
+<p>This context carries shared tools: the execution listener for reporting events, the Jupiter configuration, and access to the launcher’s store. As execution moves down the tree, descriptors can extend the context with more specific state. It’s like a production kit passed from the manager to each stage crew, with each crew adding the tools it needs. The context’s structure is explored in <a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext</a>.</p>
+<p>The engine also supplies Jupiter’s throwable collector factory. In practical terms, this gives execution nodes a consistent way to collect and report failures rather than letting an exception abruptly interrupt the entire production.</p>
+<h2>The overall handoff</h2>
+<p>Here’s the route from a platform request to the engine’s execution machinery:</p>
+<pre class="mermaid">sequenceDiagram
+    participant Launcher
+    participant Engine
+    participant Resolver
+    participant Executor
+    Launcher->>Engine: Request discovery for selected tests
+    Engine->>Resolver: Resolve selectors into descriptors
+    Resolver-->>Engine: Return the discovered test tree
+    Launcher->>Engine: Request execution of the discovered tree
+    Engine->>Executor: Choose sequential or parallel execution
+    Executor-->>Launcher: Report execution results
+</pre>
+<p>The picture is deliberately high-level: the platform delivers requests, the engine coordinates, and the executor does the hierarchical work. The manager gets the production moving, while the descriptor tree and execution context provide the structure and shared tools.</p>
+<p>That is the engine’s role in a nutshell: receive platform requests, prepare discovery and execution, and choose an executor appropriate to the run. Next, we’ll look more closely at the settings that guide those decisions in <a href="02_jupiterconfiguration.html">JupiterConfiguration</a>.</p>
+
+  <nav class="chapter-nav">
+    <span>&nbsp;</span>
+    <span><a href="02_jupiterconfiguration.html">JupiterConfiguration &rarr;</a></span>
+  </nav>
+</body>
+</html>
