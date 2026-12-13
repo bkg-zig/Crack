@@ -21,6 +21,13 @@ cd workflow
 python main.py path/to/repo
 ```
 
+For Bedrock or GitHub Copilot, replace the API-key step with the
+[shared provider setup](../README.md#use-an-existing-aws-or-github-copilot-sign-in).
+Start with a small synthetic codebase. The preview can be large, selected
+source and earlier chapters are sent repeatedly, and a failed node can retry.
+Use `--out` outside the input directory so subsequent crawls don't include
+the generated files.
+
 Output:
 
 ```

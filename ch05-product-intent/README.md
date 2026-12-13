@@ -31,6 +31,12 @@ cd workflow
 python main.py path/to/repo
 ```
 
+For Bedrock or GitHub Copilot text, use the
+[shared provider setup](../README.md#use-an-existing-aws-or-github-copilot-sign-in).
+The run needs no LLM API key if you skip the optional illustration. That image
+still uses Gemini and is skipped when `GEMINI_API_KEY` is unset or
+`CH5_NO_IMAGE=1` is set (PowerShell: `$env:CH5_NO_IMAGE = "1"`).
+
 Output:
 
 ```
