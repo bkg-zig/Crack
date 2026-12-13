@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JupiterTestDescriptor — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 4: JupiterTestDescriptor</h1>
+<p>When you ask an IDE to run one test method, how does Jupiter keep track of the method, its containing class, and the work each one needs to do? It needs a plan that the platform can inspect and execute.</p>
+<p>That plan is a tree of descriptors. Think of it like a checklist made of folders and tasks: folders group related work, and each item has a name and identity so it can be found and reported. Jupiter’s descriptors also carry behavior for the execution lifecycle—not just a label saying what should run.</p>
+<h2>A tree with identity</h2>
+<p>During discovery, the <a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a> adds descriptors beneath the engine’s root descriptor. The root is a <code>JupiterEngineDescriptor</code>; below it, the tree can contain class descriptors, method descriptors, and other kinds of nodes. The <a href="01_jupitertestengine.html">JupiterTestEngine</a> hands that completed tree to the platform for execution.</p>
+<p>Each descriptor has a unique ID, a display name, and optionally a source. The ID is like a set of shelf coordinates: its segments identify the engine and then the relevant class, method, or invocation. The display name is the human-readable label shown in reports and IDEs. A source provides a link back to something concrete, such as a Java class or method.</p>
+<p>For example, a method descriptor is created with an ID based on its parent and a method segment:</p>
+<pre><code class="language-java">UniqueId methodId = parent.getUniqueId().append(
+    TestMethodTestDescriptor.SEGMENT_TYPE,
+    methodSegmentResolver.formatMethodSpecPart(method, testClass));
+</code></pre>
+<p>The parent ID keeps the method in its place in the tree; the method segment distinguishes it from its siblings. Unique IDs are also useful when a later request selects a specific node, as described in <a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a>.</p>
+<h2>Different nodes, different jobs</h2>
+<p><code>JupiterTestDescriptor</code> is an abstract base class for many Jupiter nodes. It provides shared behavior, while concrete descriptor types represent particular kinds of work.</p>
+<p>A class-based descriptor is a <strong>container</strong>: it groups work for a test class. A regular test method descriptor is a <strong>test</strong>: it represents an individual test. A test-factory or test-template descriptor is a container too, because it may produce child tests during execution. For example, a factory can create dynamic tests, while a template can create invocations through its providers. The details of template invocation generation are covered in <a href="09_templateexecutor.html">TemplateExecutor</a>.</p>
+<p>The engine root is a descriptor as well, but it extends the platform’s <code>EngineDescriptor</code> directly rather than <code>JupiterTestDescriptor</code>. It supplies engine-level behavior, including the default execution mode and setup of the root extension context.</p>
+<p>This is why a descriptor is more than a folder or task label: the kind of node determines what work it can contain and how it behaves.</p>
+<h2>Metadata helps describe and schedule the work</h2>
+<p>Descriptors provide metadata the platform and Jupiter need to understand the tree.</p>
+<ul>
+<li><strong>Tags</strong> help classify tests. A method descriptor combines its own tags with tags from its parent, so class-level tags apply to its methods too.</li>
+<li><strong>Sources</strong> connect nodes to their origins. Class descriptors use class sources; method descriptors use method sources.</li>
+<li><strong>Display names</strong> provide readable names, which can come from annotations or default naming rules.</li>
+<li><strong>Legacy reporting names</strong> provide names for older reporting formats.</li>
+</ul>
+<p>Descriptors also help determine scheduling. <code>JupiterTestDescriptor</code> resolves an execution mode from its own explicit setting, applicable ancestor settings, and finally a configured default. Class descriptors can establish a default for their children; for example, a <code>PER_CLASS</code> test instance lifecycle defaults child execution to the same thread unless another rule changes it. The configuration defaults that feed these decisions are described in <a href="02_jupiterconfiguration.html">JupiterConfiguration</a>.</p>
+<p>Some descriptors also expose exclusive resources, such as resources declared with resource-lock annotations. Those resources give the hierarchical executor information it needs when coordinating work that must not overlap.</p>
+<h2>Descriptors take part in execution</h2>
+<p>Once discovery is finished, the platform’s hierarchical executor visits the descriptor tree. Jupiter descriptors implement the platform’s <code>Node</code> lifecycle so each node can prepare its state and take part in execution.</p>
+<p>The base class handles shared responsibilities, including checking execution conditions in <code>shouldBeSkipped</code>. A disabled condition can cause a node to be skipped instead of run. Each descriptor must implement <code>prepare</code>, which returns an execution context appropriate to that node. It may also provide lifecycle behavior such as <code>before</code>, <code>execute</code>, <code>after</code>, or cleanup. A regular method descriptor, for instance, coordinates the test method with its before-each and after-each work.</p>
+<p>Preparation lets each node add the state it needs while preserving the state inherited from its parent. A class descriptor sets up class-level extension and test-instance support; a method descriptor prepares method-level state. The shared context passed through this process is explored in <a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext</a>. Extension registration itself is covered in <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>.</p>
+<p>Some containers can register tests while execution is underway. A test factory, for example, creates descriptors for dynamic nodes and submits them to the executor. These children become part of the run even though they could not be fully listed during initial discovery.</p>
+<h2>From discovered tree to running work</h2>
+<p>Here is the broad handoff. The resolver constructs the tree; later, the executor uses its nodes to perform the run.</p>
+<pre class="mermaid">sequenceDiagram
+    participant Launcher
+    participant Engine
+    participant Resolver
+    participant Tree
+    participant Executor
+    Launcher->>Engine: Request discovery for selected tests
+    Engine->>Resolver: Resolve selectors into descriptors
+    Resolver->>Tree: Add matching class and method nodes
+    Launcher->>Engine: Start execution of the discovered tree
+    Engine->>Executor: Run the descriptor hierarchy
+    Executor->>Tree: Request node lifecycle work
+    Tree-->>Executor: Provide node behavior and outcomes
+    Executor-->>Launcher: Report execution results
+</pre>
+<p>The tree is both a map of what was discovered and a set of instructions for handling each node. That combination lets the platform report tests consistently while Jupiter applies the right behavior at engine, class, method, and invocation levels.</p>
+<p>Now that the descriptors have a place in the tree and a role in execution, the next question is how they share run-specific state as the executor moves from parent to child. That is the focus of <a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext</a>.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="03_discoveryselectorresolver.html">&larr; DiscoverySelectorResolver</a></span>
+    <span><a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext &rarr;</a></span>
+  </nav>
+</body>
+</html>

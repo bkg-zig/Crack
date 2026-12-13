@@ -4,9 +4,10 @@ Picks the provider based on which env var is set:
   ANTHROPIC_API_KEY  -> Claude (claude-sonnet-4-6)
   OPENAI_API_KEY     -> OpenAI (gpt-5.1)
   GEMINI_API_KEY     -> Gemini (gemini-2.5-flash)
+  OPENAISH_MODEL     -> OpenAI-like (Qwen/Qwen3.8-27b)
 
-Override the auto pick with LLM_PROVIDER=anthropic|openai|gemini.
-Override the model with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL.
+Override the auto pick with LLM_PROVIDER=anthropic|openai|gemini|openaish.
+Override the model with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL / OPENAISH_MODEL.
 Opt in to AWS Bedrock or GitHub Copilot with LLM_PROVIDER=bedrock|copilot.
 
 Caching:
@@ -38,9 +39,11 @@ def _pick():
         return "openai"
     if os.environ.get("GEMINI_API_KEY"):
         return "gemini"
+    if os.environ.get("OPENAISH_API_KEY"):
+        return "openaish"
     raise RuntimeError(
-        "No LLM key set. Export ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY, "
-        "or explicitly select LLM_PROVIDER=bedrock or copilot."
+        "No LLM key set. Export ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY "
+        "or OPENAISH_API_KEY, or explicitly select LLM_PROVIDER=bedrock or copilot."
     )
 
 
@@ -49,11 +52,12 @@ def _model_for(provider):
     # are cheap to reproduce. Bump to the pro/opus tier if you want the best
     # answers and don't mind the cost.
     #
-    # Override per call with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL.
+    # Override per call with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL / OPENAISH_MODEL.
     return {
         "anthropic": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
         "openai":    os.environ.get("OPENAI_MODEL", "gpt-5.1"),
         "gemini":    os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+        "openaish":  os.environ.get("OPENAISH_MODEL", "Qwen/Qwen3.8-27b"),
     }[provider]
 
 
@@ -132,11 +136,46 @@ def call_llm(prompt: str) -> str:
         )
         text = resp.text
 
+    elif provider == "openaish":
+        from openai import OpenAI
+        base_url = os.environ.get("OPENAISH_API_BASE_URL")
+        resp = OpenAI(
+            base_url=base_url,
+            api_key=os.environ.get("OPENAISH_API_KEY")
+        ).chat.completions.create(
+            model=model,
+            max_completion_tokens=max_out,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = resp.choices[0].message.content
     else:
         raise RuntimeError(f"Unknown LLM_PROVIDER={provider!r}")
 
     _cache_put(provider, model, prompt, text)
     return text
+
+def load_model_if_needed():
+    import requests
+
+    endpoint = os.environ.get("OPENAISH_LOAD_MODEL_ENDPOINT")
+    if not endpoint:
+        return
+
+    api_key = os.environ.get("OPENAISH_API_KEY")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model_path": os.environ.get("OPENAISH_MODEL"),
+        "max_seq_length": os.environ.get("OPENAISH_CONTEXT_LENGTH", 1_000_000)
+    }
+
+    response = requests.post(endpoint, headers=headers, json=payload, timeout=30)
+    response.raise_for_status()  # raises if status is 4xx/5xx
+
+    data = response.json()
+    print(data)
 
 
 def call_image(prompt: str, output_path: str) -> str:

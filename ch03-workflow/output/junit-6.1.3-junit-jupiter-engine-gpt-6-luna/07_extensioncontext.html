@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ExtensionContext — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 7: ExtensionContext</h1>
+<p>When an extension runs before a test, how can it tell which test it is helping? And if it needs to remember something until cleanup, where can it keep that information without mixing it up with another test?</p>
+<p><code>ExtensionContext</code> answers both questions. Think of it as a visitor badge plus a labeled locker: the badge tells an extension where it is in the test run, and the locker gives it a place to keep data for that scope.</p>
+<h2>A badge for the current place in the test tree</h2>
+<p>Jupiter builds a test tree during discovery, then prepares execution state as it moves through that tree. As described in <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>, the tree can contain an engine root, test classes, methods, and other nodes. Jupiter creates an <code>ExtensionContext</code> for the corresponding scope and passes it to extension callbacks.</p>
+<p>The contexts form their own parent-child hierarchy. The engine context is at the root; class contexts sit beneath it; method contexts sit beneath their class context. Nested classes and generated invocations can add more specific contexts. This hierarchy follows the structure of the test execution, much like a set of nested folders.</p>
+<p>An extension can walk that hierarchy:</p>
+<pre><code class="language-java">ExtensionContext parent = context.getParent().orElse(null);
+ExtensionContext root = context.getRoot();
+</code></pre>
+<p>The root is useful when an extension needs to reach run-level state. A parent is useful when it needs to inspect a broader scope. The context also provides identifiers and names for the current node:</p>
+<pre><code class="language-java">String id = context.getUniqueId();
+String name = context.getDisplayName();
+Set&lt;String&gt; tags = context.getTags();
+</code></pre>
+<p>A method context can provide the test class and method. Those values are optional because they do not exist at every level: the engine root, for example, is not a test method. The <code>getRequired...</code> variants are convenient when the extension knows the value must be present; they fail if it is not.</p>
+<p>Test-instance information is also conditional. An instance may not exist yet during an early lifecycle callback, and a per-method lifecycle can use a different instance for each test. Treat optional context values like fields on a visitor badge: check whether the field is filled in before relying on it.</p>
+<h2>A locker for scoped data</h2>
+<p>An extension can use the context’s store to keep data between callbacks:</p>
+<pre><code class="language-java">class AuditExtension implements BeforeEachCallback, AfterEachCallback {
+    private static final Namespace NAMESPACE = Namespace.create(AuditExtension.class);
+
+    @Override
+    public void beforeEach(ExtensionContext context) {
+        context.getStore(NAMESPACE).put(&quot;started&quot;, true);
+    }
+</code></pre>
+<p>Here the namespace acts like a label on the locker drawer. Using a namespace based on the extension class helps avoid collisions with data stored by other extensions.</p>
+<p>The matching callback can read the value:</p>
+<pre><code class="language-java">    @Override
+    public void afterEach(ExtensionContext context) {
+        Boolean started = context.getStore(NAMESPACE).get(&quot;started&quot;, Boolean.class);
+    }
+}
+</code></pre>
+<p>Each context has its own scope in the hierarchy. A value stored at a class scope can be shared across that class’s child scopes, while a value stored at a method scope is intended for that method’s work. This is handy for keeping per-test timing data separate from state that belongs to a whole class.</p>
+<p>A store can also manage resources. When Jupiter closes a context during cleanup, its scoped store gets a chance to close stored resources. By default, stored <code>AutoCloseable</code> values are closed automatically; configuration can change that behavior. This is like returning a locker key at the end of a visit and having the locker’s contents handled according to the run’s cleanup policy.</p>
+<p>For data that should outlive one extension context, <code>ExtensionContext</code> also supports stores scoped to the execution request or launcher session. Those broader scopes are shared more widely, so choose them only when the data really needs that lifetime. They are like choosing a shared building cabinet instead of a drawer assigned to one room.</p>
+<h2>Configuration and tags provide clues</h2>
+<p>The context gives extensions access to configuration parameters supplied for the run. An extension can check a parameter without needing to know how Jupiter’s configuration object is implemented:</p>
+<pre><code class="language-java">String mode = context.getConfigurationParameter(&quot;audit.mode&quot;)
+        .orElse(&quot;standard&quot;);
+</code></pre>
+<p>It can also transform a parameter as it reads it—for example, parsing a string into a number. These are raw configuration values, distinct from Jupiter’s typed defaults and execution rules described in <a href="02_jupiterconfiguration.html">JupiterConfiguration</a>.</p>
+<p>Tags help an extension decide how to handle the current node. For example, an extension might report additional details only for tests tagged <code>slow</code>. A method context’s tags include tags inherited from its parent class, so class-level tags can guide method-level behavior too. The context is reporting what applies at its place in the tree; it is not registering extensions or deciding which callbacks run. That toolbox is the responsibility of <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>.</p>
+<h2>Reporting and publishing files</h2>
+<p>Extensions can publish report entries through the context. The platform can then deliver those entries to reporting tools:</p>
+<pre><code class="language-java">context.publishReportEntry(Map.of(
+        &quot;test&quot;, context.getDisplayName(),
+        &quot;mode&quot;, mode));
+</code></pre>
+<p>The context can also publish files or directories. Jupiter creates an output directory for the current test node, runs the extension’s action there, and reports the resulting file to the platform. This gives extensions a supported route for attaching artifacts—such as logs or diagnostic data—to a test result.</p>
+<p>The context also exposes the current execution mode and the extensions available in its scope. For extensions that need to invoke a method or constructor using Jupiter’s parameter resolution and interception support, it provides an <code>ExecutableInvoker</code>. That invocation path is explored in <a href="08_interceptingexecutableinvoker.html">InterceptingExecutableInvoker</a>.</p>
+<h2>Following a context through execution</h2>
+<p>The context begins at the engine, then becomes more specific as execution descends the test tree:</p>
+<pre class="mermaid">sequenceDiagram
+    participant Engine
+    participant Class
+    participant Method
+    participant Extension
+    participant Platform
+    Engine->>Class: Prepare a class scope
+    Class->>Method: Prepare a method scope
+    Method->>Extension: Provide the current context
+    Extension->>Extension: Read metadata and use scoped storage
+    Extension->>Platform: Publish a report entry
+</pre>
+<p>The concrete contexts are created alongside the execution state. The engine creates the root context; class and method descriptors create child contexts as they prepare their work. This is related to, but distinct from, the internal <code>JupiterEngineExecutionContext</code> that carries engine state between descriptors. That internal workbench is covered in <a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext</a>.</p>
+<p><code>ExtensionContext</code> is the extension-facing view of a particular place in the run: it provides relevant test information, scoped storage, configuration, tags, and reporting tools. Now that you know what extensions can learn from their context, the next chapter looks at how Jupiter intercepts method and constructor calls through <a href="08_interceptingexecutableinvoker.html">InterceptingExecutableInvoker</a>.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="06_mutableextensionregistry.html">&larr; MutableExtensionRegistry</a></span>
+    <span><a href="08_interceptingexecutableinvoker.html">InterceptingExecutableInvoker &rarr;</a></span>
+  </nav>
+</body>
+</html>

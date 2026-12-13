@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>junit-jupiter-engine tour</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <h1>junit-jupiter-engine</h1>
+  <p class="muted">Lens: <span class="lens">beginner-tutorial</span> &middot; 9 chapters &middot; 20 files analyzed</p>
+  <p>This project implements the JUnit Jupiter test engine that plugs into the JUnit Platform to discover and run Jupiter tests. It builds a tree of test descriptors, executes each node with scoped state and lifecycle handling, and supports extensions, parameter resolution, and generated test invocations.</p>
+
+  <h2>Architecture map</h2>
+  <pre class="mermaid">
+flowchart TD
+    A0["JupiterTestEngine"]
+    A1["JupiterConfiguration"]
+    A2["DiscoverySelectorResolver"]
+    A3["JupiterTestDescriptor"]
+    A4["JupiterEngineExecutionContext"]
+    A5["MutableExtensionRegistry"]
+    A6["ExtensionContext"]
+    A7["InterceptingExecutableInvoker"]
+    A8["TemplateExecutor"]
+    A0 -- "creates and consults" --> A1
+    A0 -- "delegates discovery to" --> A2
+    A0 -- "creates" --> A4
+    A2 -- "resolves selectors into" --> A3
+    A2 -- "uses for discovery rules" --> A1
+    A3 -- "uses execution settings from" --> A1
+    A3 -- "prepares and executes with" --> A4
+    A4 -- "carries" --> A1
+    A4 -- "carries" --> A5
+    A4 -- "carries" --> A6
+    A5 -- "inherits extensions from paren" --> A5
+    A6 -- "exposes registered extensions " --> A5
+    A7 -- "resolves parameters and interc" --> A5
+    A7 -- "invokes executables within" --> A6
+    A8 -- "executes invocations with" --> A4
+    A8 -- "gets invocation providers from" --> A5
+    A8 -- "creates invocation descriptors" --> A3
+  </pre>
+
+  <h2>Read in order</h2>
+  <ol>
+    <li><a href="01_jupitertestengine.html">JupiterTestEngine</a></li>
+    <li><a href="02_jupiterconfiguration.html">JupiterConfiguration</a></li>
+    <li><a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a></li>
+    <li><a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a></li>
+    <li><a href="05_jupiterengineexecutioncontext.html">JupiterEngineExecutionContext</a></li>
+    <li><a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a></li>
+    <li><a href="07_extensioncontext.html">ExtensionContext</a></li>
+    <li><a href="08_interceptingexecutableinvoker.html">InterceptingExecutableInvoker</a></li>
+    <li><a href="09_templateexecutor.html">TemplateExecutor</a></li>
+  </ol>
+
+  <h2>Files the LLM picked</h2>
+<p>This codebase is the JUnit Jupiter test engine, implemented as a JUnit Platform TestEngine. Its main architectural areas are engine bootstrap and configuration, selector-based discovery into a descriptor tree, hierarchical execution and invocation, and extension registration and context management. I selected the entry point and representative files across those subsystems, pairing key abstractions with implementations where possible while including concrete test, factory, and template descriptors to show what the engine executes.</p>
+
+  <ul class="files">
+    <li><code>src/main/java/module-info.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/JupiterTestEngine.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/config/DefaultJupiterConfiguration.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/discovery/DiscoverySelectorResolver.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/discovery/ClassSelectorResolver.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/discovery/MethodSelectorResolver.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/JupiterEngineDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/JupiterTestDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/ClassBasedTestDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/MethodBasedTestDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/TestMethodTestDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/TestFactoryTestDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/TestTemplateTestDescriptor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/TemplateExecutor.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/extension/MutableExtensionRegistry.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/ExtensionUtils.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/execution/JupiterEngineExecutionContext.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/execution/InterceptingExecutableInvoker.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/execution/ParameterResolutionUtils.java</code></li>
+    <li><code>src/main/java/org/junit/jupiter/engine/descriptor/AbstractExtensionContext.java</code></li>
+  </ul>
+</body>
+</html>

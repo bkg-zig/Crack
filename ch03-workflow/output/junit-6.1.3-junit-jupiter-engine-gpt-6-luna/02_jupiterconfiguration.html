@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JupiterConfiguration — junit-jupiter-engine</title>
+<style>
+  :root { --fg: #0d1117; --muted: #57606a; --bg: #fff; --soft: #f6f8fa; --accent: #0969da; --rule: #d0d7de; }
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+         color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 880px; padding: 32px 24px; }
+  h1 { font-size: 1.9em; margin: 0 0 .2em; }
+  h2 { font-size: 1.35em; margin: 1.8em 0 .4em; padding-bottom: .2em; border-bottom: 1px solid var(--rule); }
+  h3 { font-size: 1.1em; margin: 1.4em 0 .3em; }
+  p, li, td, th { color: var(--fg); }
+  p { margin: .8em 0; }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  ul, ol { padding-left: 1.4em; }
+  li { margin: .35em 0; }
+  code { font: .9em/1.4 ui-monospace, "SF Mono", Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+  pre { background: var(--soft); padding: 14px 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: .88em; }
+  pre.mermaid { background: var(--soft); padding: 16px; text-align: center; }
+  blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .2em 1em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--rule); padding: 8px 10px; text-align: left; font-size: .92em; }
+  th { background: var(--soft); }
+  .lens { display: inline-block; padding: 2px 8px; background: var(--soft); border-radius: 4px; font-size: .85em; }
+  nav.chapter-nav { margin: 2em 0 0; padding: 1em 0; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; font-size: .95em; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+</head>
+<body>
+  <p class="muted"><a href="index.html">&larr; junit-jupiter-engine tour</a></p>
+<h1>Chapter 2: JupiterConfiguration</h1>
+<p>If two test runs contain the same tests, why might one run them concurrently while the other creates a fresh test object for every method? And who decides whether an extension is discovered automatically or a temporary directory is deleted afterward?</p>
+<p>Those choices come from configuration. Jupiter keeps the rules for a run in one place so that discovery and execution can consult the same settings. Think of it as a control panel: its switches guide the run, while other parts of the engine decide what to do with each setting.</p>
+<h2>One control panel for a run</h2>
+<p>The engine creates a configuration during discovery and attaches it to the root descriptor. As described in <a href="01_jupitertestengine.html">JupiterTestEngine</a>, that lets the engine and the work it coordinates share the same settings.</p>
+<p>The setup has two layers:</p>
+<pre><code class="language-java">new CachingJupiterConfiguration(
+    new DefaultJupiterConfiguration(parameters, outputDirectoryCreator, issueReporter));
+</code></pre>
+<p><code>DefaultJupiterConfiguration</code> reads the platform’s configuration parameters and provides typed answers, such as an execution mode or lifecycle policy. <code>CachingJupiterConfiguration</code> wraps it so values can be cached as they are requested. It is like a control panel with a label reader behind it and a small notepad for answers already looked up.</p>
+<p>The configuration does not perform every action itself. Instead, it provides answers to the parts of Jupiter that need them. For example, discovery uses configuration when applying ordering rules, while execution uses it to choose how tests may run. The discovery process is explored further in <a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a>.</p>
+<h2>Execution modes and instance lifecycle</h2>
+<p>Suppose you want tests to run concurrently, or you want a test class to use one instance across its methods. JupiterConfiguration supplies the defaults that guide those choices.</p>
+<p>For example, parallel execution can be enabled with a platform configuration parameter:</p>
+<pre><code class="language-properties">junit.jupiter.execution.parallel.enabled=true
+</code></pre>
+<p>Parallel execution is disabled by default. When it is enabled, the engine uses the configuration to choose a parallel executor; otherwise, it uses its sequential default. The default execution mode for nodes is <code>SAME_THREAD</code>, while the default mode for classes falls back to the general execution mode unless separately configured.</p>
+<p>Execution is not governed by that default alone. An <code>@Execution</code> annotation can specify a mode for a class or method, and descriptors determine how explicit settings and ancestor settings apply. The configuration supplies the fallback rule; the descriptors apply it to the test tree. That tree is described in <a href="04_jupitertestdescriptor.html">JupiterTestDescriptor</a>.</p>
+<p>Test instance lifecycle is another fallback. By default, Jupiter uses <code>PER_METHOD</code>: each test method gets a fresh test instance. Configuration can change that default to <code>PER_CLASS</code>, which allows methods in a class to share one instance. This choice affects more than object creation: for example, a <code>PER_CLASS</code> class descriptor defaults its children to the same thread unless another rule changes the mode.</p>
+<h2>Ordering and display names</h2>
+<p>Configuration can supply default method and class orderers. These are optional: if no configured orderer is provided, Jupiter’s normal default behavior applies. During discovery, ordering visitors consult the configuration and arrange the relevant descriptors. The configuration provides the rule, much like a list of sorting preferences; the discovery code does the sorting.</p>
+<p>It can also provide a default display-name generator. If none is configured, Jupiter uses its standard generator. These defaults help keep the run’s presentation consistent without requiring every test class to specify its own choice.</p>
+<h2>Extension detection and conditions</h2>
+<p>Extensions can be registered in several ways, including annotations and fields. JupiterConfiguration also controls whether extensions can be found automatically using Java’s service-loading mechanism.</p>
+<p>Auto-detection is off by default. When enabled, the extension registry asks for the configured include and exclude filters before registering discovered extensions. By default, the include filter accepts all class names and the exclude filter excludes none. The registry is covered in <a href="06_mutableextensionregistry.html">MutableExtensionRegistry</a>.</p>
+<p>Configuration also supplies a filter for execution conditions. That filter can exclude selected condition classes, allowing those conditions to be deactivated for a run. Other extension-related settings include whether Jupiter prints a thread dump when a timeout occurs and whether stored <code>AutoCloseable</code> objects are closed automatically.</p>
+<h2>Temporary directories</h2>
+<p>Temporary-directory behavior is configured through defaults for cleanup, factory, and deletion strategy. By default, Jupiter uses the standard factory and deletion strategy, and the cleanup mode is <code>ALWAYS</code>.</p>
+<p>The configuration provides suppliers for the factory and deletion strategy, so the corresponding default can be obtained when needed. The <code>TempDirectory</code> extension uses these settings when managing temporary directories. Think of the configuration as specifying the cleanup policy, while the extension handles the actual housekeeping.</p>
+<h2>Raw parameters and run context</h2>
+<p>Not every setting has to be interpreted by JupiterConfiguration. It also makes raw configuration parameters available to other engine components. For example, an extension can ask its <a href="07_extensioncontext.html">ExtensionContext</a> for a configuration parameter by key.</p>
+<p>The configuration carries the platform’s output-directory creator as well, so contexts can create output directories for published files. In this way, the control panel contains both Jupiter-specific rules and useful tools supplied by the platform.</p>
+<h2>Following a setting through the engine</h2>
+<p>Here’s a simplified view of how settings travel from the platform request to the parts of Jupiter that use them:</p>
+<pre class="mermaid">sequenceDiagram
+    participant Request
+    participant Engine
+    participant Config
+    participant Resolver
+    participant Registry
+    Request->>Engine: Provide parameters for the run
+    Engine->>Config: Build shared configuration
+    Engine->>Resolver: Discover tests using ordering rules
+    Engine->>Config: Ask whether parallel execution is enabled
+    Engine->>Registry: Apply extension detection settings
+</pre>
+<p>The diagram shows the main idea: configuration gathers the rules, and other components consult it at the point where those rules matter. It is not a separate test runner or a place where all work happens.</p>
+<p>Now that you know what rules guide a run, the next question is how Jupiter turns a platform request into the right test tree. That is the job of <a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver</a>.</p>
+
+  <nav class="chapter-nav">
+    <span><a href="01_jupitertestengine.html">&larr; JupiterTestEngine</a></span>
+    <span><a href="03_discoveryselectorresolver.html">DiscoverySelectorResolver &rarr;</a></span>
+  </nav>
+</body>
+</html>
