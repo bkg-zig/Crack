@@ -19,4 +19,6 @@ Rules:
 
 6. **End with a transition to the next chapter.** Leave the reader curious. "Now that you understand how events notify components, you might wonder how those components find each other. That's the next chapter."
 
+7. **Keep each chapter under 500 words.** Include at most one short code example. Keep the sequence diagram to six messages or fewer. Focus on what the abstraction does and how it connects to the rest of the system.
+
 Output only the chapter markdown. No frontmatter. No commentary.
